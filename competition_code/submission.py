@@ -44,7 +44,7 @@ class RoarCompetitionSolution:
     async def initialize(self) -> None:
         # TODO: You can do some initial computation here if you want to.
         STRAIGHT_KMH = 310.0
-        self.corner_mps2 = 23.0
+        self.corner_mps2 = 24.5
         BRAKING_MPS2 = 14.0
 
         locations = np.array([wp.location for wp in self.maneuverable_waypoints])
