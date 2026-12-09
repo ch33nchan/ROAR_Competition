@@ -43,9 +43,7 @@ class RoarCompetitionSolution:
     
     async def initialize(self) -> None:
         # TODO: You can do some initial computation here if you want to.
-        STRAIGHT_KMH = 310.0
-        self.corner_mps2 = 24.5
-        BRAKING_MPS2 = 14.0
+        self.straight_mps = 310.0 / 3.6
 
         locations = np.array([wp.location for wp in self.maneuverable_waypoints])
         center = locations[:, :2]
@@ -94,18 +92,27 @@ class RoarCompetitionSolution:
                    * np.linalg.norm(incoming + outgoing, axis=1))
         cross = incoming[:, 0] * outgoing[:, 1] - incoming[:, 1] * outgoing[:, 0]
         curvature = 2.0 * np.abs(cross) / np.maximum(lengths, 1e-9)
-        speed_sq = np.minimum((STRAIGHT_KMH / 3.6) ** 2, self.corner_mps2 / np.maximum(curvature, 1e-9))
-        # Carry every corner's braking distance backwards around the full circuit.
-        braking = np.where((arc[:-1] >= 5210.) & (arc[:-1] <= 5505.), 15.5, BRAKING_MPS2)
+        # Keep Rettifilo (5200..5617m) conservative at 24.2 m/s^2 so entry never understeers wide.
+        corner_limit = np.interp(
+            arc[:-1], (0., 1130., 1320., 1880., 2580., 2840., 2940., 3120., 3680., 4250., 5150., 5220., 5617.),
+            (25.8, 25.8, 29.8, 29.8, 26.2, 26.2, 28.6, 28.6, 28.0, 28.0, 26.0, 24.3, 24.3),
+        )
+        self.corner_limits = np.r_[corner_limit, corner_limit[0]]
+        speed_sq = np.minimum(self.straight_mps ** 2, corner_limit / np.maximum(curvature, 1e-9))
+        # Net braking includes a speed-squared drag term except in Rettifilo (5200..5617m).
+        braking = np.interp(
+            arc[:-1], (0., 760., 920., 1060., 2470., 2680., 2800., 3700., 3890., 4010., 5180., 5220., 5520., 5617.),
+            (14.5, 14.5, 15.0, 15.0, 14.5, 14.8, 14.8, 14.5, 14.4, 14.4, 14.4, 15.0, 15.0, 14.4),
+        )
+        drag_coeff = np.where(arc[:-1] >= 5180., 0.0, 0.00022)
         tightest = int(np.argmin(speed_sq))
         for offset in range(1, len(self.xy)):
             i = (tightest - offset) % len(self.xy)
             next_i = (i + 1) % len(self.xy)
             if speed_sq[i] > speed_sq[next_i]:
-                # Solve (decel/braking_limit)^2 + (speed_sq*curvature/corner_limit)^2 <= 1.
-                delta = 2.0 * braking[i] * self.ds[i]
                 next_sq = speed_sq[next_i]
-                bend = curvature[i] / self.corner_mps2
+                delta = 2.0 * (braking[i] + drag_coeff[i] * next_sq) * self.ds[i]
+                bend = curvature[i] / corner_limit[i]
                 scale = 1.0 + (delta * bend) ** 2
                 allowed = (next_sq + delta * np.sqrt(max(0.0, scale - (next_sq * bend) ** 2))) / scale
                 speed_sq[i] = min(speed_sq[i], allowed)
@@ -145,14 +152,20 @@ class RoarCompetitionSolution:
         pursuit_curvature = 2.0 * lateral / max(dx * dx + dy * dy, 1.0)
         steer = -steer_gain * pursuit_curvature
 
-        # Preview brake response by 0.25 s; hold the local limit through each apex.
-        preview = (station + 0.25 * speed) % self.s[-1]
+        # Preview the braking response and hold the local limit through each apex.
+        preview_time = np.interp(speed, (30., 65.), (0.17, 0.23))
+        if station >= 5180.:
+            preview_time = 0.25
+        preview = (station + preview_time * speed) % self.s[-1]
         planned = np.sqrt(min(np.interp(station, self.s, self.speed_sq),
                               np.interp(preview, self.s, self.speed_sq)))
         # On a wide line, lift or brake lightly to keep grip for steering back.
-        recovery = np.sqrt(self.corner_mps2 / max(abs(pursuit_curvature), 1e-9))
-        pedal = min(0.49 + 0.5 * (planned - speed),
-                    max(-0.25, 0.49 + 0.5 * (recovery - speed)))
+        corner_limit = np.interp(station, self.s, self.corner_limits)
+        recovery = np.sqrt(corner_limit / max(abs(pursuit_curvature), 1e-9))
+        error = planned - speed
+        bias = 0.46 + 0.12 * min(speed / self.straight_mps, 1.0) ** 2
+        pedal = min(bias + (0.90 if error >= 0.0 else 0.82) * error,
+                    max(-0.27, bias + 0.72 * (recovery - speed)))
         control = {
             "throttle": float(np.clip(pedal, 0.0, 1.0)),
             "steer": float(np.clip(steer, -1.0, 1.0)),
