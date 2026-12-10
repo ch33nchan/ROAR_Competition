@@ -42,16 +42,9 @@ class RoarCompetitionSolution:
         station = arc[:-1]
 
         join_weight = np.ones(len(center))
-        z = locations[:, 2]
-        for i in np.flatnonzero(np.abs(np.roll(z, -1) - z) > 0.5):
-            for joint in (station[i], arc[i + 1] % arc[-1]):
-                distance = np.abs(station - joint)
-                distance = np.minimum(distance, arc[-1] - distance)
-                fade = np.clip((distance - 20.) / 22., 0., 1.)
-                join_weight = np.minimum(join_weight, np.sin(np.pi / 2. * fade) ** 2)
 
         offset_nest = self._nesterov_offset(center, widths, normal, arc, join_weight)
-        offset_inc = self._incumbent_offset(center, widths, normal, arc, z)
+        offset_inc = self._incumbent_offset(center, widths, normal, arc)
         ascari_weight = self._corner_weight(station, 2610., 2660., 3120., 3170.)
         offset = (1. - ascari_weight) * offset_nest + ascari_weight * offset_inc
         self.xy = center + offset[:, None] * normal
@@ -68,8 +61,8 @@ class RoarCompetitionSolution:
             station,
             (0., 90., 1130., 1360., 1850., 2640., 2830., 2960., 3040., 3680.,
              4140., 5180., 5250., arc[-1]),
-            (25.0, 26.5, 26.5, 29.8, 29.8, 27.5, 27.5, 30.5, 30.5, 28.8,
-             28.8, 27.6, 25.0, 25.0),
+            (26.5, 26.5, 26.5, 29.8, 29.8, 27.5, 27.5, 30.5, 30.5, 28.8,
+             28.8, 27.6, 26.5, 26.5),
         )
         ascari_limit = np.interp(station, (2660., 2840., 2940., 3120.),
                                  (26.8, 26.8, 30.5, 30.5))
@@ -88,7 +81,7 @@ class RoarCompetitionSolution:
         braking = np.interp(
             station, (0., 760., 920., 1060., 2470., 2680., 2800., 3700.,
                       3890., 4010., 5180., 5220., arc[-1]),
-            (14.5, 14.5, 14.5, 14.5, 14.5, 15.4, 15.4, 14.4, 14.2, 14.2, 14.4, 15.0, 15.0),
+            (14.5, 14.5, 14.5, 14.5, 14.5, 15.4, 15.4, 14.4, 14.2, 14.2, 14.4, 15.4, 15.4),
         )
         ascari_braking = np.interp(station, (2470., 2680., 2800., 3700.),
                                    (14.5, 14.8, 14.8, 14.5))
@@ -119,7 +112,8 @@ class RoarCompetitionSolution:
     @staticmethod
     def _nesterov_offset(center, widths, normal, arc, join_weight):
         station = arc[:-1]
-        max_offset = 2.40
+        roggia_entry = RoarCompetitionSolution._corner_weight(station, 800., 820., 1015., 1025.)
+        max_offset = 2.40 - (2.40 - 2.20) * roggia_entry
         limit = np.clip(widths / 2. - 2.4, 0., max_offset) * join_weight
 
         # Minimize bends on a uniform distance grid so the map's irregular spacing
@@ -161,12 +155,8 @@ class RoarCompetitionSolution:
         return np.clip(offset, -limit, limit)
 
     @staticmethod
-    def _incumbent_offset(center, widths, normal, arc, z):
+    def _incumbent_offset(center, widths, normal, arc):
         limit = np.minimum(2.4, widths / 2 - 1.2)
-        # Keep the mapped line around height jumps; the flat tire model cannot test these joins.
-        for joint in arc[:-1][np.abs(np.roll(z, -1) - z) > 0.5]:
-            distance = np.abs(arc[:-1] - joint)
-            limit[np.minimum(distance, arc[-1] - distance) < 20.0] = 0.
         xy = center.copy()
         for span in (8, 4, 2, 1):
             before = (arc[:-1] - np.roll(arc[:-1], span)) % arc[-1]
@@ -185,7 +175,7 @@ class RoarCompetitionSolution:
                                      (2944., 57., -1.36), (3003., 54., .72)):
             phase = np.minimum(np.abs(arc[:-1] - apex) / span, 1.)
             offset += shift * np.cos(.5 * np.pi * phase)**3
-        limit = np.where(limit > 0., np.minimum(3.1, widths / 2 - 1.2), 0.)
+        limit = np.minimum(3.1, widths / 2 - 1.2)
         return np.clip(offset, -limit, limit)
 
     @staticmethod
