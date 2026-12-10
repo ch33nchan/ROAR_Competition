@@ -42,7 +42,6 @@ class RoarCompetitionSolution:
         station = arc[:-1]
 
         join_weight = np.ones(len(center))
-
         offset_nest = self._nesterov_offset(center, widths, normal, arc, join_weight)
         offset_inc = self._incumbent_offset(center, widths, normal, arc)
         ascari_weight = self._corner_weight(station, 2610., 2660., 3120., 3170.)
@@ -61,27 +60,30 @@ class RoarCompetitionSolution:
             station,
             (0., 90., 1130., 1360., 1850., 2640., 2830., 2960., 3040., 3680.,
              4140., 5180., 5250., arc[-1]),
-            (26.5, 26.5, 26.5, 29.8, 29.8, 27.5, 27.5, 30.5, 30.5, 28.8,
-             28.8, 27.6, 26.5, 26.5),
+            (26.8, 26.5, 26.5, 29.8, 29.8, 27.5, 27.5, 30.5, 30.5, 28.8,
+             28.8, 27.6, 26.8, 26.8),
         )
         ascari_limit = np.interp(station, (2660., 2840., 2940., 3120.),
                                  (26.8, 26.8, 30.5, 30.5))
         corner_limit = (1. - ascari_weight) * corner_limit + ascari_weight * ascari_limit
         for start, full_start, full_end, end, target in (
             (920., 1010., 1120., 1210., 26.5),
-            (1320., 1390., 1510., 1600., 31.5),
+            (1320., 1390., 1485., 1540., 28.0),
             (1680., 1750., 1840., 1900., 32.5),
-            (3720., 3900., 4100., 4350., 29.2),
+            (3720., 3900., 4035., 4120., 27.0),
         ):
             weight = self._corner_weight(station, start, full_start, full_end, end)
             corner_limit = (1. - weight) * corner_limit + weight * target
         self.corner_limits = np.r_[corner_limit, corner_limit[0]]
         speed_sq = np.minimum(self.straight_mps ** 2, corner_limit / np.maximum(curvature, 1e-9))
+        ascari_entry = self._corner_weight(station, 2755.0, 2780.0, 2806.0, 2840.0)
+        entry_limit = self.straight_mps + ascari_entry * (125. / 3.6 - self.straight_mps)
+        speed_sq = np.minimum(speed_sq, entry_limit ** 2)
         # Blend the source braking parameters across Ascari as well.
         braking = np.interp(
             station, (0., 760., 920., 1060., 2470., 2680., 2800., 3700.,
                       3890., 4010., 5180., 5220., arc[-1]),
-            (14.5, 14.5, 14.5, 14.5, 14.5, 15.4, 15.4, 14.4, 14.2, 14.2, 14.4, 15.4, 15.4),
+            (14.5, 14.5, 14.5, 14.5, 14.5, 15.4, 15.4, 14.4, 14.2, 14.2, 14.4, 15.5, 15.5),
         )
         ascari_braking = np.interp(station, (2470., 2680., 2800., 3700.),
                                    (14.5, 14.8, 14.8, 14.5))
@@ -100,6 +102,12 @@ class RoarCompetitionSolution:
                 allowed = (next_sq + delta * np.sqrt(max(0.0, scale - (next_sq * bend) ** 2))) / scale
                 speed_sq[i] = min(speed_sq[i], allowed)
         self.speed_sq = np.r_[speed_sq, speed_sq[0]]
+        # Increase tracking response through the two bends with observed mid-corner drift.
+        tracking_weight = np.maximum(
+            self._corner_weight(station, 1340., 1390., 1485., 1540.),
+            self._corner_weight(station, 3830., 3910., 4035., 4120.),
+        )
+        self._tracking_weight = np.r_[tracking_weight, tracking_weight[0]]
         self._nearby = np.arange(-3, 8)
         self._all_segments = np.arange(len(self.xy))
         self._join_weight = np.r_[join_weight, join_weight[0]]
@@ -112,9 +120,30 @@ class RoarCompetitionSolution:
     @staticmethod
     def _nesterov_offset(center, widths, normal, arc, join_weight):
         station = arc[:-1]
-        roggia_entry = RoarCompetitionSolution._corner_weight(station, 800., 820., 1015., 1025.)
-        max_offset = 2.40 - (2.40 - 2.20) * roggia_entry
-        limit = np.clip(widths / 2. - 2.4, 0., max_offset) * join_weight
+        outer_cap = 2.20
+        apex_cap = 4.20
+        outer_limit = np.minimum(outer_cap, np.maximum(widths / 2. - 2.4, 0.))
+        apex_limit = np.minimum(apex_cap, np.maximum(widths / 2. - 1.8, 0.))
+        limits = np.repeat(outer_limit[:, None], 2, axis=1)
+        # Each row defines an inside-only window and its waypoint normal sign.
+        for start, full_start, full_end, end, inside in (
+            (100., 130., 592., 720., -1),
+            (1380., 1419., 1502., 1530., -1),
+            (1740., 1777., 1812., 1840., -1),
+            (3900., 3928., 4208., 4222., -1),
+            (4244., 4261., 4327., 4380., -1),
+        ):
+            weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
+            limits[:, int(inside > 0)] += (apex_limit - outer_limit) * weight
+        limits *= join_weight[:, None]
+        lower, upper = -limits[:, 0], limits[:, 1]
+        # Leave space on the side the live car drifted toward under Roggia braking.
+        braking_buffer = RoarCompetitionSolution._corner_weight(station, 865., 930., 1005., 1019.)
+        lower = np.minimum(0., lower + .65 * braking_buffer)
+        apex_weight = np.clip((limits.max(axis=1) - outer_cap) / (apex_cap - outer_cap), 0., 1.)
+        # Favor a shorter line on the long Curva Grande and Parabolica arcs.
+        apex_weight *= np.where(station < 720., 0.00045, 0.) + np.where(
+            (station >= 3900.) & (station <= 4380.), 6e-05, 0.)
 
         # Minimize bends on a uniform distance grid so the map's irregular spacing
         # cannot overweight individual edges. The fourth-power term targets peak bends.
@@ -126,7 +155,10 @@ class RoarCompetitionSolution:
 
         grid_center = resample(center)
         grid_normal = resample(normal)
-        grid_limit = np.interp(grid, arc, np.r_[limit, limit[0]])
+        grid_lower = np.interp(grid, arc, np.r_[lower, lower[0]])
+        grid_upper = np.interp(grid, arc, np.r_[upper, upper[0]])
+        grid_apex = np.interp(grid, arc, np.r_[apex_weight, apex_weight[0]])
+        edge_weight = .5 * (grid_apex + np.roll(grid_apex, -1))
         filters = [(span, weight, (span * spacing) ** -2)
                    for span, weight in ((3, .22), (5, .68), (10, .10))]
 
@@ -135,15 +167,20 @@ class RoarCompetitionSolution:
 
         offset = np.zeros(len(center))
         accelerated = offset.copy()
-        for iteration in range(380):
+        for iteration in range(850):
             line = grid_center + accelerated[:, None] * grid_normal
             gradient = np.zeros_like(line)
             for span, weight, scale in filters:
                 curvature = scale * bend(line, span)
-                peak_weight = 1. + 0.55 * np.sum(curvature ** 2, axis=1) / .04 ** 2
+                peak_weight = 1. + 2.5 * np.sum(curvature ** 2, axis=1) / .04 ** 2
                 gradient += weight * scale * bend(peak_weight[:, None] * curvature, span)
+            # Shorten the line where the apex cut has room, alongside smoothing.
+            edges = np.roll(line, -1, axis=0) - line
+            tangent = edges / np.maximum(np.linalg.norm(edges, axis=1)[:, None], 1e-9)
+            weighted_tangent = edge_weight[:, None] * tangent
+            gradient += np.roll(weighted_tangent, 1, axis=0) - weighted_tangent
             correction = np.sum(gradient * grid_normal, axis=1) + 1.e-6 * accelerated
-            updated = np.clip(accelerated - 54. * correction, -grid_limit, grid_limit)
+            updated = np.clip(accelerated - 54. * correction, grid_lower, grid_upper)
             accelerated = updated + iteration / (iteration + 3.) * (updated - offset)
             offset = updated
         offset = np.interp(station, np.r_[grid, arc[-1]], np.r_[offset, offset[0]])
@@ -152,7 +189,7 @@ class RoarCompetitionSolution:
             distance = np.abs(station - apex)
             inside = distance < span
             offset[inside] += shift * np.cos(.5 * np.pi * distance[inside] / span) ** 3
-        return np.clip(offset, -limit, limit)
+        return np.clip(offset, lower, upper)
 
     @staticmethod
     def _incumbent_offset(center, widths, normal, arc):
@@ -175,8 +212,20 @@ class RoarCompetitionSolution:
                                      (2944., 57., -1.36), (3003., 54., .72)):
             phase = np.minimum(np.abs(arc[:-1] - apex) / span, 1.)
             offset += shift * np.cos(.5 * np.pi * phase)**3
-        limit = np.minimum(3.1, widths / 2 - 1.2)
-        return np.clip(offset, -limit, limit)
+        station = arc[:-1]
+        lower = np.full_like(station, 3.10)
+        upper = np.full_like(station, 3.10)
+        for apex, span, shift in ((2800., 22., .35), (2934.0, 38.0, -0.35), (2993.0, 25.0, 0.45)):
+            phase = np.minimum(np.abs(station - apex) / span, 1.)
+            shape = np.cos(.5 * np.pi * phase) ** 3
+            offset += shift * shape
+            bound = upper if shift > 0. else lower
+            bound[:] = np.maximum(bound, 3.10 + .35 * shape)
+        entry = (station >= 2680.) & (station <= 2755.)
+        lower[entry] = 2.40
+        upper[entry] = 2.40
+        available = widths / 2. - 1.2
+        return np.clip(offset, -np.minimum(lower, available), np.minimum(upper, available))
 
     @staticmethod
     def _corner_weight(station, start, full_start, full_end, end):
@@ -229,6 +278,8 @@ class RoarCompetitionSolution:
         chord = self._line_at(station + 5.) - self._line_at(station - 5.)
         heading = np.arctan2(chord[1], chord[0])
         lookahead = 4. + .37 * speed - .065 * max(0., speed - 45.)
+        tracking_weight = np.interp(station, self.s, self._tracking_weight)
+        lookahead *= 1. - .14 * tracking_weight
         target = self._line_at(station + lookahead)
         dx, dy = target - xy
         lateral = dy * np.cos(yaw) - dx * np.sin(yaw)
