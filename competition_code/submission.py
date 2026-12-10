@@ -81,7 +81,7 @@ class RoarCompetitionSolution:
         self.corner_limits = np.r_[corner_limit, corner_limit[0]]
         speed_sq = np.minimum(self.straight_mps ** 2, corner_limit / np.maximum(curvature, 1e-9))
         ascari_entry = self._corner_weight(station, 2755.0, 2780.0, 2806.0, 2840.0)
-        entry_limit = self.straight_mps + ascari_entry * (127. / 3.6 - self.straight_mps)
+        entry_limit = self.straight_mps + ascari_entry * (130. / 3.6 - self.straight_mps)
         speed_sq = np.minimum(speed_sq, entry_limit ** 2)
         # Blend the source braking parameters across Ascari as well.
         braking = np.interp(
@@ -116,6 +116,21 @@ class RoarCompetitionSolution:
         )
         self._tracking_weight = np.r_[tracking_weight, tracking_weight[0]]
         self._lesmo_weight = np.r_[lesmo_weight, lesmo_weight[0]]
+        wrapped_stations = np.where(station < 65., station + arc[-1], station)
+        steer_preview = .16 + .22 * lesmo_weight
+        for at, start, full_start, full_end, end, preview in (
+            (station, 985., 1020., 1090., 1135., 0.32),
+            (station, 2720., 2760., 3060., 3130., 0.34),
+            (station, 3830., 3890., 4325., 4400., 0.32),
+            (wrapped_stations, 5445., 5490., arc[-1] + 2., arc[-1] + 60., 0.36),
+        ):
+            steer_preview += (preview - .16) * self._corner_weight(at, start, full_start, full_end, end)
+        self._steer_preview = np.r_[steer_preview, steer_preview[0]]
+        recovery_relief = (
+            2.00 * self._corner_weight(station, 1061.0, 1064.0, 1066.0, 1072.0)
+            + 2.40 * self._corner_weight(station, 5545., 5552., 5561., 5572.)
+        )
+        self._recovery_relief = np.r_[recovery_relief, recovery_relief[0]]
         self._nearby = np.arange(-3, 8)
         self._all_segments = np.arange(len(self.xy))
         self._join_weight = np.r_[join_weight, join_weight[0]]
@@ -134,16 +149,16 @@ class RoarCompetitionSolution:
         # A larger envelope applies only on the inside of each apex.
         for start, full_start, full_end, end, side, cap in (
             (100., 130., 592., 720., 0, 5.00),
-            (1380., 1419., 1502., 1530., 0, 5.15),
-            (1740., 1777., 1812., 1840., 0, 5.15),
+            (1380., 1419., 1502., 1530., 0, 5.30),
+            (1740., 1777., 1812., 1840., 0, 5.30),
             (3900., 3928., 4208., 4222., 0, 5.15),
-            (4244., 4261., 4327., 4380., 0, 5.15),
-            (5495., 5510., 5524., 5538., 0, 3.20),
-            (5537., 5553., 5569., 5600., 1, 3.20),
+            (4140.0, 4225.0, 4350.0, 4475.0, 0, 5.15),
+            (5495., 5510., 5524., 5538., 0, 3.30),
+            (5537., 5553., 5569., 5600., 1, 3.30),
         ):
             weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
             apex_limit = np.minimum(cap, np.maximum(widths / 2. - (6. - cap), 0.))
-            limits[:, side] += (apex_limit - outer_limit) * weight
+            limits[:, side] = np.maximum(limits[:, side], outer_limit + (apex_limit - outer_limit) * weight)
         # Limit both sides under braking, including the observed wall approach.
         for start, full_start, full_end, end, cap in (
             (790., 819., 1016., 1025., 1.60),
@@ -250,7 +265,7 @@ class RoarCompetitionSolution:
             (1468., 85., -0.375),
             (1508., 70., -0.075),
             (1560., 54., -0.115),
-            (1437., 90., -0.300),
+            (1437., 90., -0.450),
             (1782., 13., -0.780),
             (1788., 18., +1.199),
             (1794., 24., -0.306),
@@ -260,11 +275,13 @@ class RoarCompetitionSolution:
             (1831., 60., -1.053),
             (1843., 72., +0.378),
             (1858., 87., +0.252),
-            (1782., 66., -0.270),
+            (1782., 66., -0.420),
             (4060., 72., -0.245),
             (4150., 105., -0.220),
             (4235., 105., -0.450),
             (4300., 105., +0.450),
+            (4260., 82., +0.450),
+            (4310.0, 195.0, -1.3900),
             (5518., 23., -0.003),
             (5533., 38., +0.008),
             (5547., 47., -0.005),
@@ -328,8 +345,8 @@ class RoarCompetitionSolution:
             (2957., 67., +0.330),
             (2997., 48., +0.180),
             (3038., 69., +0.220),
-            (2928., 59., -0.200),
-            (2995., 48., +0.200),
+            (2928., 59., -0.450),
+            (2995., 48., +0.450),
         ):
             phase = np.minimum(np.abs(station - apex) / span, 1.)
             offset += shift * np.cos(.5 * np.pi * phase) ** 4
@@ -339,7 +356,7 @@ class RoarCompetitionSolution:
             (upper, 2968., 2989., 3005., 3022.),
         ):
             apex_weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
-            cap = 2.20 + (4.15 - 2.20) * apex_weight
+            cap = 2.20 + (4.40 - 2.20) * apex_weight
             bound += late_ascari * (cap - bound)
 
         available = widths / 2. - 1.2
@@ -406,9 +423,8 @@ class RoarCompetitionSolution:
         line_lateral = ry * np.cos(heading) - rx * np.sin(heading)
         line_pursuit = 2. * line_lateral / max(rx * rx + ry * ry, 1.)
         curvature_here = np.interp(station, self.s, self._steering_curvature)
-        # Anticipate yaw earlier through the Lesmos to limit mid-corner sideslip.
         lesmo_weight = np.interp(station, self.s, self._lesmo_weight)
-        steer_preview = .16 + .22 * lesmo_weight
+        steer_preview = np.interp(station, self.s, self._steer_preview)
         feedforward = np.interp((station + steer_preview * speed) % self.s[-1],
                                 self.s, self._steering_curvature)
 
@@ -445,6 +461,10 @@ class RoarCompetitionSolution:
         corner_limit = np.interp(station, self.s, self.corner_limits)
         recovery_grip = corner_limit * (1. - .18 * damping)
         recovery = np.sqrt(recovery_grip / max(abs(tracking_curvature), 1e-9))
+        # Limit relief to the observed chicane windows and retain the planned speed ceiling.
+        recovery_relief = np.interp(station, self.s, self._recovery_relief)
+        recovery_relief *= np.clip((3.4 - error) / .9, 0., 1.)
+        recovery += min(recovery_relief, max(0., planned - recovery))
         speed_error = planned - speed
         bias = 0.48 + 0.12 * min(speed / self.straight_mps, 1.) ** 2
         pedal = min(bias + (1.02 if speed_error >= 0. else .94) * speed_error,
