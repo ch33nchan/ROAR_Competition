@@ -81,7 +81,7 @@ class RoarCompetitionSolution:
         self.corner_limits = np.r_[corner_limit, corner_limit[0]]
         speed_sq = np.minimum(self.straight_mps ** 2, corner_limit / np.maximum(curvature, 1e-9))
         ascari_entry = self._corner_weight(station, 2755.0, 2780.0, 2806.0, 2840.0)
-        entry_limit = self.straight_mps + ascari_entry * (130. / 3.6 - self.straight_mps)
+        entry_limit = self.straight_mps + ascari_entry * (134. / 3.6 - self.straight_mps)
         speed_sq = np.minimum(speed_sq, entry_limit ** 2)
         # Blend the source braking parameters across Ascari as well.
         braking = np.interp(
@@ -107,17 +107,21 @@ class RoarCompetitionSolution:
                 speed_sq[i] = min(speed_sq[i], allowed)
         self.speed_sq = np.r_[speed_sq, speed_sq[0]]
         # Increase tracking response through the bends with observed mid-corner drift.
-        lesmo_weight = np.maximum(
-            self._corner_weight(station, 1340., 1390., 1485., 1540.),
-            self._corner_weight(station, 1700., 1760., 1840., 1900.),
+        lesmo_1_weight = self._corner_weight(station, 1340., 1390., 1485., 1540.)
+        lesmo_2_weight = self._corner_weight(station, 1700., 1760., 1840., 1900.)
+        lesmo_weight = np.maximum(lesmo_1_weight, lesmo_2_weight)
+        parabolica_weight = self._corner_weight(station, 3830., 3910., 4035., 4120.)
+        lookahead_reduction = (
+            .10 * lesmo_1_weight + .15 * lesmo_2_weight + .17 * parabolica_weight
         )
-        tracking_weight = np.maximum(
-            lesmo_weight, self._corner_weight(station, 3830., 3910., 4035., 4120.),
-        )
-        self._tracking_weight = np.r_[tracking_weight, tracking_weight[0]]
+        lookahead_reduction += .06 * self._corner_weight(station, 3790., 3850., 3910., 3980.)
+        self._lookahead_reduction = np.r_[lookahead_reduction, lookahead_reduction[0]]
+        steer_authority = .23 + .11 * lesmo_weight + .08 * parabolica_weight
+        self._steer_authority = np.r_[steer_authority, steer_authority[0]]
         self._lesmo_weight = np.r_[lesmo_weight, lesmo_weight[0]]
         wrapped_stations = np.where(station < 65., station + arc[-1], station)
-        steer_preview = .16 + .22 * lesmo_weight
+        steer_preview = .16 + .32 * lesmo_weight
+        steer_preview += .12 * parabolica_weight
         for at, start, full_start, full_end, end, preview in (
             (station, 985., 1020., 1090., 1135., 0.32),
             (station, 2720., 2760., 3060., 3130., 0.34),
@@ -127,8 +131,9 @@ class RoarCompetitionSolution:
             steer_preview += (preview - .16) * self._corner_weight(at, start, full_start, full_end, end)
         self._steer_preview = np.r_[steer_preview, steer_preview[0]]
         recovery_relief = (
-            2.00 * self._corner_weight(station, 1061.0, 1064.0, 1066.0, 1072.0)
-            + 2.40 * self._corner_weight(station, 5545., 5552., 5561., 5572.)
+            0.25 * self._corner_weight(station, 1024., 1027., 1031., 1036.0)
+            + 2.00 * self._corner_weight(station, 1061.0, 1064.0, 1066.0, 1072.0)
+            + 2.40 * self._corner_weight(station, 5545.0, 5552., 5561., 5572.)
         )
         self._recovery_relief = np.r_[recovery_relief, recovery_relief[0]]
         self._nearby = np.arange(-3, 8)
@@ -149,12 +154,12 @@ class RoarCompetitionSolution:
         # A larger envelope applies only on the inside of each apex.
         for start, full_start, full_end, end, side, cap in (
             (100., 130., 592., 720., 0, 5.00),
-            (1380., 1419., 1502., 1530., 0, 5.30),
-            (1740., 1777., 1812., 1840., 0, 5.30),
-            (3900., 3928., 4208., 4222., 0, 5.15),
-            (4140.0, 4225.0, 4350.0, 4475.0, 0, 5.15),
-            (5495., 5510., 5524., 5538., 0, 3.30),
-            (5537., 5553., 5569., 5600., 1, 3.30),
+            (1380., 1419., 1502., 1530., 0, 5.55),
+            (1740., 1777., 1812., 1840., 0, 5.55),
+            (3900., 3928., 4208., 4222., 0, 5.35),
+            (4140.0, 4225.0, 4350.0, 4475.0, 0, 5.35),
+            (5495., 5510., 5524., 5538., 0, 3.40),
+            (5537., 5553., 5569., 5600., 1, 3.40),
         ):
             weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
             apex_limit = np.minimum(cap, np.maximum(widths / 2. - (6. - cap), 0.))
@@ -246,7 +251,7 @@ class RoarCompetitionSolution:
             (1855., 71., -0.170),
             (3900., 96., +1.540),
             (3935., 100., +0.265),
-            (3965., 115., -0.350),
+            (3965., 115., -0.550),
             (4000., 115., -0.350),
             (4035., 120., +0.475),
             (4070., 120., +2.500),
@@ -265,7 +270,7 @@ class RoarCompetitionSolution:
             (1468., 85., -0.375),
             (1508., 70., -0.075),
             (1560., 54., -0.115),
-            (1437., 90., -0.450),
+            (1437., 90., -0.700),
             (1782., 13., -0.780),
             (1788., 18., +1.199),
             (1794., 24., -0.306),
@@ -275,13 +280,14 @@ class RoarCompetitionSolution:
             (1831., 60., -1.053),
             (1843., 72., +0.378),
             (1858., 87., +0.252),
-            (1782., 66., -0.420),
+            (1782., 66., -0.690),
             (4060., 72., -0.245),
             (4150., 105., -0.220),
             (4235., 105., -0.450),
             (4300., 105., +0.450),
             (4260., 82., +0.450),
-            (4310.0, 195.0, -1.3900),
+            (4235.0, 220.0, -2.3700),
+            (4297.0, 52.0, +0.960),
             (5518., 23., -0.003),
             (5533., 38., +0.008),
             (5547., 47., -0.005),
@@ -345,8 +351,8 @@ class RoarCompetitionSolution:
             (2957., 67., +0.330),
             (2997., 48., +0.180),
             (3038., 69., +0.220),
-            (2928., 59., -0.450),
-            (2995., 48., +0.450),
+            (2928., 59., -0.800),
+            (2995., 48., +0.800),
         ):
             phase = np.minimum(np.abs(station - apex) / span, 1.)
             offset += shift * np.cos(.5 * np.pi * phase) ** 4
@@ -356,7 +362,7 @@ class RoarCompetitionSolution:
             (upper, 2968., 2989., 3005., 3022.),
         ):
             apex_weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
-            cap = 2.20 + (4.40 - 2.20) * apex_weight
+            cap = 2.20 + (4.70 - 2.20) * apex_weight
             bound += late_ascari * (cap - bound)
 
         available = widths / 2. - 1.2
@@ -413,8 +419,7 @@ class RoarCompetitionSolution:
         chord = self._line_at(station + 5.) - self._line_at(station - 5.)
         heading = np.arctan2(chord[1], chord[0])
         lookahead = 4. + .37 * speed - .065 * max(0., speed - 45.)
-        tracking_weight = np.interp(station, self.s, self._tracking_weight)
-        lookahead *= 1. - .16 * tracking_weight
+        lookahead *= 1. - np.interp(station, self.s, self._lookahead_reduction)
         target = self._line_at(station + lookahead)
         dx, dy = target - xy
         lateral = dy * np.cos(yaw) - dx * np.sin(yaw)
@@ -439,7 +444,8 @@ class RoarCompetitionSolution:
                 rate_error = .68 * last_rate_error + .32 * local_error
         self._last_pose = (xy.copy(), yaw, rate_error)
         join_weight = np.interp(station, self.s, self._join_weight)
-        correction = (.23 + .13 * lesmo_weight) * (feedforward - line_pursuit)
+        steer_authority = np.interp(station, self.s, self._steer_authority)
+        correction = steer_authority * (feedforward - line_pursuit)
         correction -= .10 * (1. - lesmo_weight) * rate_error
         tracking_curvature = pursuit_curvature + join_weight * correction
         steer_gain = 3.0 + .083 * max(0., speed - 10.)
@@ -467,8 +473,11 @@ class RoarCompetitionSolution:
         recovery += min(recovery_relief, max(0., planned - recovery))
         speed_error = planned - speed
         bias = 0.48 + 0.12 * min(speed / self.straight_mps, 1.) ** 2
+        recovery_error = recovery - speed
+        relief_gain = 0.24 * np.clip(recovery_relief / 2., 0., 1.)
+        recovery_pedal = bias + .78 * recovery_error + relief_gain * max(recovery_error, 0.)
         pedal = min(bias + (1.02 if speed_error >= 0. else .94) * speed_error,
-                    max(-.33, bias + .78 * (recovery - speed)))
+                    max(-.33, recovery_pedal))
         control = {
             "throttle": float(np.clip(pedal, 0.0, 1.0)),
             "steer": float(np.clip(steer, -1.0, 1.0)),
