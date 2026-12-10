@@ -74,6 +74,10 @@ class RoarCompetitionSolution:
         ):
             weight = self._corner_weight(station, start, full_start, full_end, end)
             corner_limit = (1. - weight) * corner_limit + weight * target
+
+        retti_station = np.where(station < 90., station + arc[-1], station)
+        retti_weight = self._corner_weight(retti_station, 5180., 5200., arc[-1] + 30., arc[-1] + 90.)
+        corner_limit += retti_weight * (26.8 - corner_limit)
         self.corner_limits = np.r_[corner_limit, corner_limit[0]]
         speed_sq = np.minimum(self.straight_mps ** 2, corner_limit / np.maximum(curvature, 1e-9))
         ascari_entry = self._corner_weight(station, 2755.0, 2780.0, 2806.0, 2840.0)
@@ -121,29 +125,40 @@ class RoarCompetitionSolution:
     def _nesterov_offset(center, widths, normal, arc, join_weight):
         station = arc[:-1]
         outer_cap = 2.20
-        apex_cap = 4.20
         outer_limit = np.minimum(outer_cap, np.maximum(widths / 2. - 2.4, 0.))
-        apex_limit = np.minimum(apex_cap, np.maximum(widths / 2. - 1.8, 0.))
         limits = np.repeat(outer_limit[:, None], 2, axis=1)
-        # Each row defines an inside-only window and its waypoint normal sign.
-        for start, full_start, full_end, end, inside in (
-            (100., 130., 592., 720., -1),
-            (1380., 1419., 1502., 1530., -1),
-            (1740., 1777., 1812., 1840., -1),
-            (3900., 3928., 4208., 4222., -1),
-            (4244., 4261., 4327., 4380., -1),
+        # A larger envelope applies only on the inside of each apex.
+        for start, full_start, full_end, end, side, cap in (
+            (100., 130., 592., 720., 0, 4.60),
+            (1380., 1419., 1502., 1530., 0, 4.60),
+            (1740., 1777., 1812., 1840., 0, 4.60),
+            (3900., 3928., 4208., 4222., 0, 4.40),
+            (4244., 4261., 4327., 4380., 0, 4.40),
+            (5495., 5510., 5524., 5538., 0, 2.70),
+            (5537., 5553., 5569., 5600., 1, 2.70),
         ):
             weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
-            limits[:, int(inside > 0)] += (apex_limit - outer_limit) * weight
-        limits *= join_weight[:, None]
+            apex_limit = np.minimum(cap, np.maximum(widths / 2. - (6. - cap), 0.))
+            limits[:, side] += (apex_limit - outer_limit) * weight
+        # Limit both sides under braking, including the observed wall approach.
+        for start, full_start, full_end, end, cap in (
+            (790., 819., 1016., 1025., 1.60),
+            (5150., 5179., 5495., 5505., 2.00),
+        ):
+            weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
+            limits -= (outer_cap - cap) * weight[:, None]
+        limits = np.maximum(limits, 0.) * join_weight[:, None]
         lower, upper = -limits[:, 0], limits[:, 1]
-        # Leave space on the side the live car drifted toward under Roggia braking.
-        braking_buffer = RoarCompetitionSolution._corner_weight(station, 865., 930., 1005., 1019.)
-        lower = np.minimum(0., lower + .65 * braking_buffer)
-        apex_weight = np.clip((limits.max(axis=1) - outer_cap) / (apex_cap - outer_cap), 0., 1.)
-        # Favor a shorter line on the long Curva Grande and Parabolica arcs.
-        apex_weight *= np.where(station < 720., 0.00045, 0.) + np.where(
-            (station >= 3900.) & (station <= 4380.), 6e-05, 0.)
+        # Shorten the long arcs and let the bend optimizer set each chicane line.
+        apex_weight = np.zeros(len(station))
+        for start, full_start, full_end, end, gain in (
+            (100., 130., 592., 720., 0.00055),
+            (3870., 3930., 4070., 4215., 0.00008),
+            (4244., 4261., 4327., 4380., .00008),
+        ):
+            apex_weight += gain * RoarCompetitionSolution._corner_weight(
+                station, start, full_start, full_end, end,
+            )
 
         # Minimize bends on a uniform distance grid so the map's irregular spacing
         # cannot overweight individual edges. The fourth-power term targets peak bends.
@@ -189,6 +204,39 @@ class RoarCompetitionSolution:
             distance = np.abs(station - apex)
             inside = distance < span
             offset[inside] += shift * np.cos(.5 * np.pi * distance[inside] / span) ** 3
+        # Blend smooth apex corrections within the same lateral limits.
+        for apex, span, shift in (
+            (1039., 14., +0.110),
+            (1049., 24., -0.280),
+            (1065., 31., -0.010),
+            (1107., 18., +0.135),
+            (1408., 85., -0.505),
+            (1460., 90., -1.185),
+            (1490., 95., +0.805),
+            (1515., 80., +0.495),
+            (1790., 14., -1.170),
+            (1829., 53., +1.320),
+            (1855., 71., -0.170),
+            (3900., 96., +1.540),
+            (3935., 100., +0.265),
+            (3965., 115., -0.350),
+            (4000., 115., -0.350),
+            (4035., 120., +0.475),
+            (4070., 120., +2.500),
+            (4100., 95., +0.045),
+            (4110., 110., +0.465),
+            (4150., 95., +0.550),
+            (4170., 125., +0.225),
+            (4190., 100., -1.475),
+            (4230., 105., -0.800),
+            (4240., 115., +0.475),
+            (4270., 110., -2.110),
+            (4295., 95., -1.650),
+            (4340., 95., -1.110),
+            (5586., 14., -0.310),
+        ):
+            phase = np.minimum(np.abs(station - apex) / span, 1.)
+            offset += shift * np.cos(.5 * np.pi * phase) ** 4
         return np.clip(offset, lower, upper)
 
     @staticmethod
@@ -215,15 +263,36 @@ class RoarCompetitionSolution:
         station = arc[:-1]
         lower = np.full_like(station, 3.10)
         upper = np.full_like(station, 3.10)
-        for apex, span, shift in ((2800., 22., .35), (2934.0, 38.0, -0.35), (2993.0, 25.0, 0.45)):
+        for apex, span, shift in ((2800., 22., .35), (2934., 38., -.35), (2993., 25., .45)):
             phase = np.minimum(np.abs(station - apex) / span, 1.)
             shape = np.cos(.5 * np.pi * phase) ** 3
             offset += shift * shape
-            bound = upper if shift > 0. else lower
-            bound[:] = np.maximum(bound, 3.10 + .35 * shape)
-        entry = (station >= 2680.) & (station <= 2755.)
-        lower[entry] = 2.40
-        upper[entry] = 2.40
+            bound = upper if shift > 0 else lower
+            np.maximum(bound, 3.10 + .35 * shape, out=bound)
+        entry = RoarCompetitionSolution._corner_weight(station, 2650., 2680., 2780., 2784.)
+        lower -= .95 * entry
+        upper -= .95 * entry
+        offset = np.clip(offset, -lower, upper)
+
+        # Apply the Wave 10 corrections only to Ascari's second and third apexes.
+        for apex, span, shift in (
+            (2867., 32., -.28), (2882., 32., -.50), (2897., 32., -1.01),
+            (2912., 32., -.94), (2927., 32., -.51), (2942., 32., -.07),
+            (2957., 32., -.53), (2972., 32., -.20), (2987., 32., .15),
+            (3002., 32., .30), (3017., 32., -.15), (3032., 32., -.50),
+            (3047., 32., -.72), (3062., 32., -.72), (3077., 32., -.52),
+        ):
+            phase = np.minimum(np.abs(station - apex) / span, 1.)
+            offset += shift * np.cos(.5 * np.pi * phase) ** 4
+        late_ascari = RoarCompetitionSolution._corner_weight(station, 2842., 2852., 3087., 3110.)
+        for bound, start, full_start, full_end, end in (
+            (lower, 2890., 2920., 2949., 2970.),
+            (upper, 2968., 2989., 3005., 3022.),
+        ):
+            apex_weight = RoarCompetitionSolution._corner_weight(station, start, full_start, full_end, end)
+            cap = 2.20 + (3.65 - 2.20) * apex_weight
+            bound += late_ascari * (cap - bound)
+
         available = widths / 2. - 1.2
         return np.clip(offset, -np.minimum(lower, available), np.minimum(upper, available))
 
