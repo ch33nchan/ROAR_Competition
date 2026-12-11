@@ -105,9 +105,9 @@ class SectionStats:
         )
 
     def step(self) -> None:
-
-
-
+           
+                                                 
+           
         self.num_ticks += 1
 
                                                       
