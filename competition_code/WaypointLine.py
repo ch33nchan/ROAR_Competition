@@ -3,34 +3,8 @@ import os
 
 import numpy as np
 
-
 def _widen_specs():
-    """Parse ROAR_WIDEN="640:700:1.2,..." into [(start, end, metres), ...].
 
-    Corner speed, braking and every steering trim are measured out, so the only
-    thing left is the shape of the line itself.  Each spec pushes a window of
-    the line sideways along the local left-normal, with a raised-cosine profile
-    that is zero at both ends of the window and peaks in the middle - so the
-    line stays continuous and the pure-pursuit controller never sees a step.
-    Positive is left.  Unset in competition, so this is a no-op there.
-    """
-    # THE SHIPPED LINE.  Four corners opened by a late-apex shape - wide entry,
-    # tight apex, exit untouched - measured 319.60-319.65 s across four
-    # consecutive clean runs, against 320.30-320.55 for the stock line.
-    #
-    #   sec 2  entry 1313-1393 +0.9   apex 1393-1473 -0.9    R 54.5 -> 63.6 m
-    #   sec 1  entry  883-963  -0.5   apex  963-1043 +0.5    R 37.4 -> 41 m
-    #   sec 6  entry 4036-4116 +0.5   apex 4116-4196 -0.5    R 65.0 -> 73 m
-    #   sec 3  entry 1688-1768 +0.3   apex 1768-1848 -0.3    R 50.0 -> 55 m
-    #
-    # Magnitude is the whole game.  Section 2 works at 0.9 and collides at 1.2;
-    # sections 1, 3 and 6 all DNF at 0.9 and only came good once halved or
-    # better.  Only the apex may move - shifting a corner's EXIT in either
-    # direction fails, because the car runs wide there, not at the apex.
-    #
-    # Do not trim this back to fewer corners.  s2+s1+s6 alone looks simpler and
-    # nearly as quick (319.80) but finished only 2 of 4 runs; adding sec 3 and
-    # the section-2 grip bump is what makes it repeatable, not just faster.
     default = ("1313:1393:0.9,1393:1473:-0.9,"
                "883:963:-0.5,963:1043:0.5,"
                "4036:4116:0.5,4116:4196:-0.5,"
@@ -46,7 +20,6 @@ def _widen_specs():
             pass
     return out
 
-
 class WaypointLine:
     def __init__(self):
         self.prev_index = 0
@@ -54,7 +27,6 @@ class WaypointLine:
         self.apply_widen(_widen_specs())
 
     def apply_widen(self, specs):
-        """Shift windows of the line sideways; see _widen_specs."""
         if not specs:
             return
         n = len(self.line_locations)
@@ -71,7 +43,6 @@ class WaypointLine:
                 norm = math.hypot(tx, ty)
                 if norm < 1e-6:
                     continue
-                # left normal of the local tangent
                 nx, ny = -ty / norm, tx / norm
                 w = 0.5 * (1 - math.cos(2 * math.pi * k / span))
                 shifted[i][0] += nx * amount * w
@@ -80,11 +51,10 @@ class WaypointLine:
         self.line_locations = shifted
 
     def get_next_waypoint_location(self, target_location):
-        # returns waypoint location on the line which is 'close' to the target_location.
         ind = self.find_closest_index(target_location)
         self.prev_index = ind
         return self.line_locations[ind]
-    
+
     def find_closest_index(self, target_location):
         loc_len = len(self.line_locations)
         prev_ind = self.prev_index
@@ -97,7 +67,7 @@ class WaypointLine:
                 return prev_ind
             prev_ind = ind
             prev_dist = dist
-        
+
         print(f"return t_loc {target_location[0]}, {target_location[1]} ind{prev_ind} dist{prev_dist}")
         return target_location
 
@@ -110,7 +80,6 @@ class WaypointLine:
             if dist > distance:
                 return loc, dist
 
-        # if did not find point at that distance, return locatons 20 spots ahead.
         loc = self.line_locations[(self.prev_index + 20) % loc_len]
         dist = np.linalg.norm(current_location[:2] - loc[:2])
         return loc, dist

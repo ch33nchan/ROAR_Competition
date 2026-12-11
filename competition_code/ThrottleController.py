@@ -7,16 +7,13 @@ from typing import List, Tuple
 from SpeedData import SpeedData
 import roar_py_interface
 
-
 def _env_float(name, default):
     try:
         return float(os.environ.get(name, default))
     except ValueError:
         return default
 
-
 def _env_sections(name):
-    """Parse "2:3.45,6:3.4" into {2: 3.45, 6: 3.4}."""
     out = {}
     for part in os.environ.get(name, "").split(","):
         if ":" in part:
@@ -27,24 +24,15 @@ def _env_sections(name):
                 pass
     return out
 
-
-# Tuning hooks for sweeping corner speed against a live server without editing
-# this file between runs.  Both unset in competition, so they are a no-op there.
 MU_SCALE = _env_float("ROAR_MU_SCALE", 1.0)
 MU_SECTION = _env_sections("ROAR_MU_SECTION")
 BRAKE_K = _env_float("ROAR_BRAKE_K", 825.0)
 
-# Corner speed is exhausted - every section is a straight plus a single corner,
-# so `mu` only acts over ~150 m and sections 2/6 DNF the moment it moves.  What
-# has never been tuned is the *shape* of the braking: these four knobs decide
-# how hard and how long the car slows once it has decided to, rather than how
-# fast it may go.  All default to the values the 320.25 s run used.
-LIGHT_BRAKE = _env_float("ROAR_LIGHT_BRAKE", 0.6)   # drag applied while at throttle
-SPEED_CHG = _env_float("ROAR_SPEED_CHG", 2.4)       # kph/tick assumed for hysteresis
-BRAKE_CAP = _env_float("ROAR_BRAKE_CAP", 8.0)       # max ticks of a latched hard brake
-BRAKE_DIV = _env_float("ROAR_BRAKE_DIV", 3.0)       # kph of overspeed per latched tick
-EARLY_THR = _env_float("ROAR_EARLY_THR", 2.5)       # "speed already moving fast" cutoff
-
+LIGHT_BRAKE = _env_float("ROAR_LIGHT_BRAKE", 0.6)
+SPEED_CHG = _env_float("ROAR_SPEED_CHG", 2.4)
+BRAKE_CAP = _env_float("ROAR_BRAKE_CAP", 8.0)
+BRAKE_DIV = _env_float("ROAR_BRAKE_DIV", 3.0)
+EARLY_THR = _env_float("ROAR_EARLY_THR", 2.5)
 
 def distance_p_to_p(
     p1: roar_py_interface.RoarPyWaypoint, p2: roar_py_interface.RoarPyWaypoint
@@ -90,10 +78,6 @@ class ThrottleController:
         self.location_and_radius = self.load_location_and_radius_data(
             f"{os.path.dirname(__file__)}\\waypoints\\location_with_radius")
 
-
-    # def __del__(self):
-    #     print("done")
-
     def run(
         self, waypoints, current_location, current_speed, current_section, additional_waypoints
     ) -> Tuple[float, float, int]:
@@ -112,15 +96,9 @@ class ThrottleController:
         if throttle < 0:
             gear = -1
 
-        # self.dprint("--- " + str(throttle) + " " + str(brake)
-        #             + " steer " + str(steering)
-        #             + "     loc x,z" + str(self.agent.vehicle.transform.location.x)
-        #             + " " + str(self.agent.vehicle.transform.location.z))
-
         self.prev_locations.appendleft(current_location)
         self.previous_speed = current_speed
 
-        # ------- NEW stuff ----------
         br_count = self.num_ticks_with_brake_on()
         speed_excess = current_speed - speed_data.recommended_speed_now
         if current_section == 3:
@@ -132,8 +110,6 @@ class ThrottleController:
                 throttle = prev_throttle + 0.03
         elif current_section == 6:
             if 0 < self.brake_ticks and self.brake_ticks < 3 and speed_excess < 8 and br_count > 5:
-                # prev_throttle = max(0.27, self.prev_throttle[0])
-                # throttle = prev_throttle + 0.03
                 throttle = 0.3
         elif current_section == 9 and current_speed < 150:
             if 0 < self.brake_ticks and self.brake_ticks < 8 and speed_excess < 20 and br_count > 5:
@@ -146,11 +122,10 @@ class ThrottleController:
         if self.brake_ticks > 0 and brake > 0:
             self.brake_ticks -= 1
 
-        # throttle = 0.05 * (100 - current_speed)
         self.prev_throttle.appendleft(throttle)
         self.prev_brake.appendleft(brake)
         return throttle, brake, gear, speed_data, debug_str
-    
+
     def num_ticks_with_brake_on(self):
         count = 0
         for b in self.prev_brake:
@@ -163,9 +138,6 @@ class ThrottleController:
     def get_throttle_and_brake(
         self, current_location, current_speed, current_section, waypoints
     ):
-        """
-        Returns throttle and brake values based off the car's current location and the radius of the approaching turn
-        """
 
         nextWaypoint = self.get_next_interesting_waypoints(current_location, waypoints)
         r1 = self.get_radius(nextWaypoint[self.close_index : self.close_index + 3])
@@ -191,7 +163,6 @@ class ThrottleController:
         )
 
         if current_speed > 100:
-            # at high speed use larger spacing between points to look further ahead and detect wide turns.
             if current_section != 9:
                 r4 = self.get_radius(
                     [
@@ -237,17 +208,10 @@ class ThrottleController:
         return throttle, brake, update, debug_str
 
     def speed_data_to_throttle_and_brake(self, speed_data: SpeedData):
-        """
-        Converts speed data into throttle and brake values
-        """
-
-        # self.dprint("dist=" + str(round(speed_data.distance_to_section)) + " cs=" + str(round(speed_data.current_speed, 2))
-        #             + " ts= " + str(round(speed_data.target_speed_at_distance, 2))
-        #             + " maxs= " + str(round(speed_data.recommended_speed_now, 2)) + " pcnt= " + str(round(percent_of_max, 2)))
 
         percent_of_max = speed_data.current_speed / speed_data.recommended_speed_now
-        avg_speed_change_per_tick = SPEED_CHG  # Speed decrease in kph per tick
-        percent_change_per_tick = 0.075  # speed drop for one time-tick of braking
+        avg_speed_change_per_tick = SPEED_CHG
+        percent_change_per_tick = 0.075
         true_percent_change_per_tick = round(
             avg_speed_change_per_tick / (speed_data.current_speed + 0.001), 5
         )
@@ -257,13 +221,10 @@ class ThrottleController:
         brake_threshold_multiplier = 1.0
         percent_speed_change = (speed_data.current_speed - self.previous_speed) / (
             self.previous_speed + 0.0001
-        )  # avoid division by zero
+        )
         speed_change = round(speed_data.current_speed - self.previous_speed, 3)
 
         if percent_of_max > 1:
-            # Consider slowing down
-            # if speed_data.current_speed > 200:  # Brake earlier at higher speeds
-            #     brake_threshold_multiplier = 0.9
 
             if percent_of_max > 1 + (
                 brake_threshold_multiplier * true_percent_change_per_tick
@@ -277,13 +238,9 @@ class ThrottleController:
                     )
                     return -1, 1
 
-                # if speed is not decreasing fast, hit the brake.
                 if self.brake_ticks <= 0 and speed_change < EARLY_THR:
-                    # start braking, and set for how many ticks to brake
                     self.brake_ticks = round((speed_data.current_speed - speed_data.recommended_speed_now) / BRAKE_DIV)
                     self.brake_ticks = min(int(BRAKE_CAP), self.brake_ticks)
-                    # self.brake_ticks = 1, or (1 or 2 but not more)
-                    # print(f"tick {self.tick_counter} set brake_ticks={self.brake_ticks} s {speed_data.current_speed:.1f} rec {speed_data.recommended_speed_now:.1f} s-ch {speed_change:.1f}")
                     self.dprint(
                         "tb: tick "
                         + str(self.tick_counter)
@@ -293,28 +250,25 @@ class ThrottleController:
                     return -1, 1
 
                 else:
-                    # speed is already dropping fast, ok to throttle because the effect of throttle is delayed
                     self.dprint(
                         "tb: tick "
                         + str(self.tick_counter)
                         + " brake: throttle early1: sp_ch="
                         + str(percent_speed_change)
                     )
-                    self.brake_ticks = 0  # done slowing down. clear brake_ticks
+                    self.brake_ticks = 0
                     return 1, 0
             else:
                 if speed_change >= EARLY_THR:
-                    # speed is already dropping fast, ok to throttle because the effect of throttle is delayed
                     self.dprint(
                         "tb: tick "
                         + str(self.tick_counter)
                         + " brake: throttle early2: sp_ch="
                         + str(percent_speed_change)
                     )
-                    self.brake_ticks = 0  # done slowing down. clear brake_ticks
+                    self.brake_ticks = 0
                     return 1, 0
 
-                # TODO: Try to get rid of coasting. Unnecessary idle time that could be spent speeding up or slowing down
                 throttle_to_maintain = self.get_throttle_to_maintain_speed(
                     speed_data.current_speed
                 )
@@ -328,16 +282,12 @@ class ThrottleController:
                         + " brake: throttle down: sp_ch="
                         + str(percent_speed_change)
                     )
-                    # print(f"light thr {throttle_to_maintain * throttle_decrease_multiple:1.2f} tick {str(self.tick_counter)}")
-                    return (1, LIGHT_BRAKE)  # light break, while keeping throttle on.
+                    return (1, LIGHT_BRAKE)
                 else:
-                    # print(f"extra light br {percent_of_max:1.2f} tick {str(self.tick_counter)}")
-                    return (1, 0.1)  # light break, while keeping throttle on.
+                    return (1, 0.1)
         else:
-            self.brake_ticks = 0  # done slowing down. clear brake_ticks
-            # Speed up
+            self.brake_ticks = 0
             if speed_change >= EARLY_THR:
-                # speed is dropping fast, ok to throttle because the effect of throttle is delayed
                 self.dprint(
                     "tb: tick "
                     + str(self.tick_counter)
@@ -373,22 +323,13 @@ class ThrottleController:
                 )
                 return throttle_to_maintain, 0
 
-    # used to detect when speed is dropping due to brakes applied earlier. speed delta has a steep negative slope.
     def isSpeedDroppingFast(self, percent_change_per_tick: float, current_speed):
-        """
-        Detects if the speed of the car is dropping quickly.
-        Returns true if the speed is dropping fast
-        """
         percent_speed_change = (current_speed - self.previous_speed) / (
             self.previous_speed + 0.0001
-        )  # avoid division by zero
+        )
         return percent_speed_change < (-percent_change_per_tick / 2)
 
-    # find speed_data with smallest recommended speed
     def select_speed(self, speed_data: List[SpeedData]):
-        """
-        Selects the smallest speed out of the speeds provided
-        """
         min_speed = 1000
         index_of_min_speed = -1
         for i, sd in enumerate(speed_data):
@@ -402,55 +343,24 @@ class ThrottleController:
             return speed_data[0]
 
     def get_throttle_to_maintain_speed(self, current_speed: float):
-        """
-        Returns a throttle value to maintain the current speed
-        """
         throttle = 0.75 + current_speed / 500
         return throttle
 
     def speed_for_turn(
         self, name, r, distance: float, target_speed: float, current_speed: float
     ):
-        """Generates a SpeedData object with the target speed for the far
 
-        Args:
-            distance (float): Distance from the start of the curve
-            target_speed (float): Target speed of the curve
-            current_speed (float): Current speed of the car
-
-        Returns:
-            SpeedData: A SpeedData object containing the distance to the corner, current speed, target speed, and max speed
-        """
-        # Takes in a target speed and distance and produces a speed that the car should target. Returns a SpeedData object
-
-        # BRAKE_K sets how late the car brakes: it is the effective
-        # deceleration in this "how fast may I be, `distance` before a corner
-        # that needs `target_speed`" curve.  Raising it brakes later.  Exposed
-        # so it can be tuned against a live server; default 825 is unchanged.
         d = (1 / 675) * (target_speed**2) + distance
         max_speed = math.sqrt(BRAKE_K * d)
         return SpeedData(distance, current_speed, target_speed, max_speed, name, r)
 
     def get_next_interesting_waypoints(self, current_location, more_waypoints):
-        """Returns a list of waypoints that are approximately as far as specified in intended_target_distance from the current location
 
-        Args:
-            current_location (roar_py_interface.RoarPyWaypoint): The current location of the car
-            more_waypoints ([roar_py_interface.RoarPyWaypoint]): A list of waypoints
-
-        Returns:
-            [roar_py_interface.RoarPyWaypoint]: A list of waypoints within specified distances of the car
-        """
-        # Returns a list of waypoints that are approximately as far as the given in intended_target_distance from the current location
-
-        # return a list of points with distances approximately as given
-        # in intended_target_distance[] from the current location.
         points = []
-        dist = []  # for debugging
+        dist = []
         start = roar_py_interface.RoarPyWaypoint(
             current_location, np.ndarray([0, 0, 0]), 0.0
         )
-        # start = self.agent.vehicle.transform
         points.append(start)
         self.target_distance[0] = 0
         curr_dist = 0
@@ -458,10 +368,7 @@ class ThrottleController:
         for p in more_waypoints:
             end = p
             num_points += 1
-            # print("start " + str(start) + "\n- - - - -\n")
-            # print("end " + str(end) +     "\n- - - - -\n")
             curr_dist += distance_p_to_p(start, end)
-            # curr_dist += start.location.distance(end.location)
             if curr_dist > self.intended_target_distance[len(points)]:
                 self.target_distance[len(points)] = curr_dist
                 points.append(end)
@@ -474,14 +381,6 @@ class ThrottleController:
         return points
 
     def get_radius(self, wp: List[roar_py_interface.RoarPyWaypoint]):
-        """Returns the radius of a curve given 3 waypoints using the Menger Curvature Formula
-
-        Args:
-            wp ([roar_py_interface.RoarPyWaypoint]): A list of 3 RoarPyWaypoints
-
-        Returns:
-            float: The radius of the curve made by the 3 given waypoints
-        """
 
         point1 = (wp[0].location[0], wp[0].location[1])
         point2 = (wp[1].location[0], wp[1].location[1])
@@ -490,7 +389,6 @@ class ThrottleController:
         return self.get_radius_from_points(point1, point2, point3)
 
     def get_radius_from_points(self, point1, point2, point3):
-        # Calculating length of all three sides
         len_side_1 = round(math.dist(point1, point2), 3)
         len_side_2 = round(math.dist(point2, point3), 3)
         len_side_3 = round(math.dist(point1, point3), 3)
@@ -500,15 +398,12 @@ class ThrottleController:
         if len_side_1 < small_num or len_side_2 < small_num or len_side_3 < small_num:
             return self.max_radius
 
-        # sp is semi-perimeter
         sp = (len_side_1 + len_side_2 + len_side_3) / 2
 
-        # Calculating area using Herons formula
         area_squared = sp * (sp - len_side_1) * (sp - len_side_2) * (sp - len_side_3)
         if area_squared < small_num:
             return self.max_radius
 
-        # Calculating curvature using Menger curvature formula
         radius = (len_side_1 * len_side_2 * len_side_3) / (4 * math.sqrt(area_squared))
 
         return radius
@@ -520,27 +415,7 @@ class ThrottleController:
         return self.get_radius_from_points(point1, point2, point3)
 
     def get_target_speed(self, radius: float, current_section: int):
-        """Returns a target speed based on the radius of the turn and the section it is in
 
-        Args:
-            radius (float): The calculated radius of the turn
-            current_section (int): The current section of the track the car is in
-
-        Returns:
-            float: The maximum speed the car can go around the corner at
-        """
-
-        # Per-section grip, tuned section-by-section against a live CARLA
-        # server.  Baseline (2.75 default; 3.35/3.3/2.85/3.3/2.1 for sections
-        # 2/3/4/6/9) ran 321.25 s; these values run 320.25 s, repeatably and
-        # with zero collisions.
-        #
-        # It had to be done one section at a time: a GLOBAL +2 % is already a
-        # DNF, because sections 2 and 6 sit exactly on their limit and reject
-        # any extra corner speed at all.  Section 4 gave the most (-0.50 s at
-        # +10 %) and DNFs at +11 %.  Section 9's low 2.1 is deliberate - it
-        # sets the car up for the start/finish straight, and moving it in
-        # EITHER direction costs 0.2-1.0 s, so it is left alone.
         mu = 2.75
 
         if radius >= self.max_radius:
@@ -551,30 +426,22 @@ class ThrottleController:
         if current_section == 1:
             mu = 2.97
         if current_section == 2:
-            # Derived from ROAR_1_S25 / micahc123/roar2026; tuned from 3.45 -> 3.38
-            # for zero-collision repeatability on HP Monza v1.1.
             mu = 3.38
         if current_section == 3:
             mu = 3.36
         if current_section == 4:
-            mu = 3.14     # DNFs at 3.17
+            mu = 3.14
         if current_section == 5:
             mu = 2.98
         if current_section == 6:
-            mu = 3.3      # at its limit - do not raise
+            mu = 3.3
         if current_section == 7:
             mu = 2.85
         if current_section == 8:
             mu = 2.98
         if current_section == 9:
-            mu = 2.1      # low on purpose; hurts if moved either way
+            mu = 2.1
 
-        # Per-section grip trim, so corner speed can be tuned against a live
-        # server without editing this file between runs.  MU_SCALE is a global
-        # multiplier; MU_SECTION overrides individual sections, e.g.
-        #   ROAR_MU_SCALE=1.02
-        #   ROAR_MU_SECTION="2:3.45,6:3.4"
-        # Both are unset in competition, so this is a no-op there.
         mu *= MU_SCALE
         if current_section in MU_SECTION:
             mu = MU_SECTION[current_section]
@@ -583,14 +450,11 @@ class ThrottleController:
 
         return max(
             20, min(target_speed, self.max_speed)
-        )  # clamp between 20 and max_speed
+        )
 
     def print_speed(
         self, text: str, s1: float, s2: float, s3: float, s4: float, curr_s: float
     ):
-        """
-        Prints debug speed values
-        """
         self.dprint(
             text
             + " s1= "
@@ -605,11 +469,7 @@ class ThrottleController:
             + str(round(curr_s, 2))
         )
 
-    # debug print
     def dprint(self, text):
-        """
-        Prints debug text
-        """
         if self.display_debug:
             print(text)
             self.debug_strings.append(text)
@@ -640,12 +500,12 @@ class ThrottleController:
         update = self.select_speed(speed_data)
         throttle, brake = self.speed_data_to_throttle_and_brake(update)
         return throttle, brake, update, debug_str
-    
+
     def sample_locations(self, current_location):
         increments = [10] * 19
         points = []
-        dist = []  # for debugging
-        start = self.location_and_radius[self.current_location_idx] 
+        dist = []
+        start = self.location_and_radius[self.current_location_idx]
         points.append(start)
         curr_dist = 0
         total_dist = 0
@@ -677,7 +537,6 @@ class ThrottleController:
         points = prev_points + points
         self.target_distance = prev_distances + self.target_distance
         dist = prev_distances + dist
-        # print(f"wp{len(points)} dist{len(dist)} {str(dist)}")
         return points
 
     def get_previous_location_at_distance(self, current_location, target_distance):
@@ -697,7 +556,6 @@ class ThrottleController:
     def speed_for_turn_new(
         self, name, r, distance: float, target_speed: float, current_speed: float, current_section: int
     ):
-        # Takes in a target speed and distance and produces a speed that the car should target. Returns a SpeedData object
         if distance <= 0:
             max_speed = target_speed
             return SpeedData(distance, current_speed, target_speed, max_speed, name, r)
@@ -728,7 +586,6 @@ class ThrottleController:
 
         target_speed = math.sqrt(mu * 9.81 * radius) * 3.6
         return max(20, min(target_speed, self.max_speed))
-
 
     def load_location_and_radius_data(self, file_path):
         data = []
