@@ -1,3 +1,8 @@
+
+
+
+
+
 from collections import deque
 from functools import reduce
 import json
@@ -12,6 +17,8 @@ from WaypointLine import WaypointLine
 from SectionStats import SectionStats
 import atexit
 
+                                        
+
 useDebug = False
 useDebugPrinting = False
 debugData = {}
@@ -21,7 +28,12 @@ dbg_str = []
 dbg_str2 = []
 dbg_steer = []
 
+
 def _steer_sections():
+
+
+
+
 
     out = {}
     for part in os.environ.get("ROAR_STEER_SECTION", "").split(","):
@@ -33,14 +45,22 @@ def _steer_sections():
                 pass
     return out
 
+
 _STEER_SECTION = _steer_sections()
 
+                                                                            
+                                                                               
+                                                                               
+                                                                      
+                                                              
 _NOSNAP = set()
 for _p in os.environ.get("ROAR_NOSNAP", "0,9").split(","):
     if _p.strip().isdigit():
         _NOSNAP.add(int(_p))
 
+
 def _int_sections(name):
+
     out = {}
     for part in os.environ.get(name, "").split(","):
         if ":" in part:
@@ -51,10 +71,24 @@ def _int_sections(name):
                 pass
     return out
 
+
+                                                                             
+                                                                          
+                                                                              
+                                                                              
+                           
+ 
+                                                                            
+                                                                             
+                                                                             
+                                                                               
+                                     
 LOOKAHEAD_SCALE = float(os.environ.get("ROAR_LOOKAHEAD", 1.0))
 AVG_SECTION = _int_sections("ROAR_AVG_SECTION")
 
+
 def _float_sections(name):
+
     out = {}
     for part in os.environ.get(name, "").split(","):
         if ":" in part:
@@ -65,9 +99,28 @@ def _float_sections(name):
                 pass
     return out
 
+
 SHIFT_SECTION = _float_sections("ROAR_SHIFT_SECTION")
 
+                                                                             
+                                                                          
+                                                                              
+                                                                               
+                                                                            
+                                                                             
+                       
 def _widen_primary_specs():
+
+
+
+
+
+
+
+
+
+
+
 
     out = []
     for part in os.environ.get("ROAR_WIDEN_PRIMARY", "").split(","):
@@ -80,7 +133,12 @@ def _widen_primary_specs():
             pass
     return out
 
+
 def widen_waypoints(wps, specs):
+
+
+
+
 
     if not specs:
         return wps
@@ -109,18 +167,30 @@ def widen_waypoints(wps, specs):
         for i in range(n)
     ]
 
+
 WIDEN_PRIMARY = _widen_primary_specs()
 
+                                                                         
+                                                                           
+                                                                           
+                                                                              
+                                                                         
+                                                                           
+                                                             
 LAUNCH_TICKS = int(float(os.environ.get("ROAR_LAUNCH_TICKS", 0)))
 LAUNCH_THR = float(os.environ.get("ROAR_LAUNCH_THR", 1.0))
+                                                                             
+                                                                   
 GEAR_DIV = float(os.environ.get("ROAR_GEAR_DIV", 60.0))
 
 S3_BRAKE_SPD = float(os.environ.get("ROAR_S3_BRAKE_SPD", 162.0))
 S3_SLOW_SPD = float(os.environ.get("ROAR_S3_SLOW_SPD", 160.0))
 WP2381_SPD = float(os.environ.get("ROAR_WP2381_SPD", 257.0))
 
+
 def dist_to_waypoint(location, waypoint: roar_py_interface.RoarPyWaypoint):
     return np.linalg.norm(location[:2] - waypoint.location[:2])
+
 
 def filter_waypoints(
     location: np.ndarray,
@@ -140,6 +210,7 @@ def filter_waypoints(
             min_ind = ind
     return min_ind
 
+
 def findClosestIndex(location, waypoints: List[roar_py_interface.RoarPyWaypoint]):
     lowestDist = 100
     closestInd = 0
@@ -150,10 +221,13 @@ def findClosestIndex(location, waypoints: List[roar_py_interface.RoarPyWaypoint]
             closestInd = i
     return closestInd % len(waypoints)
 
+
 _SOLUTION = None
+
 
 @atexit.register
 def printRaceSummary():
+
     s = _SOLUTION
     if s is None or not getattr(s, "num_ticks", 0):
         return
@@ -163,15 +237,22 @@ def printRaceSummary():
     for i, t in enumerate(s.lap_times, 1):
         print(f"RACE    lap {i}: {t:7.2f} s")
     if len(s.lap_times) < 3:
+                                                                            
+                                                                             
         part = total - sum(s.lap_times)
         print(f"RACE    lap {len(s.lap_times)+1}: {part:7.2f} s (final lap)")
     print("RACE    reference 321.70 s  |  this code as given 321.25 s")
     print("RACE  " + "=" * 58)
 
+
 @atexit.register
 def saveDebugData():
     print("Saving...")
     fname = "\\debugData\\line.txt"
+                                                                            
+                                                                            
+                                                                            
+                                
     os.makedirs(f"{os.path.dirname(__file__)}\\debugData", exist_ok=True)
     with open(
         f"{os.path.dirname(__file__)}{fname}", "w+"
@@ -201,6 +282,7 @@ def saveDebugData():
         ) as outfile:
             outfile.write(jsonData)
         print("Debug Data Saved")
+
 
 class RoarCompetitionSolution:
     def __init__(
@@ -236,6 +318,11 @@ class RoarCompetitionSolution:
         self.waypoint_line = WaypointLine()
         self.previous_brake = False
         self.s3_mult = 1
+                                                                              
+                                                                         
+                                                                            
+                                                                         
+                                                    
         self.lap_times = []
         self.lap_start_tick = 0
         self.best_speed = 0.0
@@ -244,6 +331,7 @@ class RoarCompetitionSolution:
         _SOLUTION = self
 
     async def initialize(self) -> None:
+                                                      
         self.maneuverable_waypoints = (
             roar_py_interface.RoarPyWaypoint.load_waypoint_list(
                 np.load(f"{os.path.dirname(__file__)}\\waypoints\\waypointsPrimary.npz")
@@ -255,17 +343,21 @@ class RoarCompetitionSolution:
             self.maneuverable_waypoints, self.location_sensor, self.velocity_sensor)
 
         sectionLocations = [
-            [-278, 372],
-            [64, 890],
-            [511, 1037],
-            [762, 908],
-            [198, 307],
-            [-11, 60],
-            [-85, -339],
-            [-210, -1060],
-            [-318, -991],
-            [-352, -119],
+            [-278, 372],                           
+            [64, 890],                           
+            [511, 1037],                           
+            [762, 908],                           
+            [198, 307],                           
+            [-11, 60],                           
+            [-85, -339],                           
+            [-210, -1060],                            
+            [-318, -991],                           
+            [-352, -119],                           
         ]
+                                    
+                                          
+                                                                  
+               
         self.section_indeces = [2611, 322, 557, 739, 1158, 1317, 1516, 1881, 1944, 2359]
 
         print(f"True total length: {len(self.maneuverable_waypoints) * 3}")
@@ -273,6 +365,7 @@ class RoarCompetitionSolution:
         print(f"Section indexes: {self.section_indeces}")
         print("\nLap 1\n")
 
+                                                      
         vehicle_location = self.location_sensor.get_last_gym_observation()
         vehicle_rotation = self.rpy_sensor.get_last_gym_observation()
         vehicle_velocity = self.velocity_sensor.get_last_gym_observation()
@@ -283,16 +376,24 @@ class RoarCompetitionSolution:
         )
         self.previous_location = vehicle_location
 
+
     async def step(self) -> None:
+
+
+
+
+
         self.num_ticks += 1
         self.section_stats.step()
 
+                                                      
         vehicle_location = self.location_sensor.get_last_gym_observation()
         vehicle_rotation = self.rpy_sensor.get_last_gym_observation()
         vehicle_velocity = self.velocity_sensor.get_last_gym_observation()
         vehicle_velocity_norm = np.linalg.norm(vehicle_velocity)
         current_speed_kmh = vehicle_velocity_norm * 3.6
 
+                                                  
         self.current_waypoint_idx = filter_waypoints(
             vehicle_location, self.current_waypoint_idx, self.maneuverable_waypoints
         )
@@ -312,8 +413,9 @@ class RoarCompetitionSolution:
                           f"{lap_s:7.2f} s   (total {self.num_ticks*0.05:7.2f} s)"
                           f"   top speed {self.best_speed:.1f} km/h")
 
+                                                   
         self.best_speed = max(self.best_speed, current_speed_kmh)
-        if self.num_ticks - self._last_report_tick >= 20:
+        if self.num_ticks - self._last_report_tick >= 20:                     
             self._last_report_tick = self.num_ticks
             total = self.num_ticks * 0.05
             lap_t = (self.num_ticks - self.lap_start_tick) * 0.05
@@ -329,10 +431,12 @@ class RoarCompetitionSolution:
         if self.current_section not in _NOSNAP:
             waypoint_to_follow_location = snap_to_line_location
 
+                                                      
         steer_control, steer_debug = self.lat_controller.run(
             vehicle_location, vehicle_rotation, waypoint_to_follow_location, self.current_waypoint_idx
         )
 
+                                                          
         waypoints_for_throttle = (self.maneuverable_waypoints * 2)[
             nextWaypointIndex : nextWaypointIndex + 300
         ]
@@ -351,7 +455,12 @@ class RoarCompetitionSolution:
         )
 
         steerMultiplier = round((current_speed_kmh + 0.001) / 120, 3)
-
+                                                                            
+                                                                             
+                                                                              
+                                                                              
+                                                                      
+        
         if self.current_waypoint_idx in [800, 801]:
             self.s3_mult = 0.85
             if current_speed_kmh >= S3_BRAKE_SPD:
@@ -396,6 +505,7 @@ class RoarCompetitionSolution:
             steerMultiplier *= _STEER_SECTION[self.current_section]
 
         steer_value = np.clip(steer_control * steerMultiplier, -1, 1)
+              
         if  820 < self.current_waypoint_idx < 837:
             steer_value = np.clip(steer_control * steerMultiplier, -0.007, 1)
         if self.current_waypoint_idx in [2381, 2382] and current_speed_kmh > WP2381_SPD:
@@ -415,9 +525,9 @@ class RoarCompetitionSolution:
             "brake": np.clip(brake, 0, 1),
             "hand_brake": 0,
             "reverse": 0,
-            "target_gear": gear,
+            "target_gear": gear,                                                  
         }
-
+        
         if useDebug:
             dbg_carLocations.append(f"{vehicle_location[0]}, {vehicle_location[1]}")
             dbg_wpsToFollow.append(f"{waypoint_to_follow_location[0]}, {waypoint_to_follow_location[1]}")
@@ -442,6 +552,7 @@ st: {control['steer']:.10f}, \
 loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wpl[1]:.1f}) {steer_debug} section {self.current_section}"
             dbg_str2.append(s)
 
+
         if useDebug:
             debugData[self.num_ticks] = {}
             debugData[self.num_ticks]["loc"] = [
@@ -454,10 +565,27 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
             debugData[self.num_ticks]["speed"] = round(current_speed_kmh, 3)
             debugData[self.num_ticks]["lap"] = self.lapNum
 
+                                                              
+                        
+                                                                                                                                                     
+                                                                                                                                               
+                                                                                                                                                                            
+                   
+
+                        
+                                                                  
+                                         
+                                   
+                                    
+                   
+
         await self.vehicle.apply_action(control)
         return control
 
     def get_lookahead_value(self, speed):
+
+
+
         speed_to_lookahead_dict = {
             90: 9,
             110: 11,
@@ -469,18 +597,48 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
             300: 35,
         }
 
+                              
+                                                                                                 
+
+                                                                     
+                                                             
+
+                                                                         
+                                                  
+
         for speed_upper_bound, num_points in speed_to_lookahead_dict.items():
             if speed < speed_upper_bound:
                 return max(1, int(round(num_points * LOOKAHEAD_SCALE)))
         return max(1, int(round(8 * LOOKAHEAD_SCALE)))
 
     def get_lookahead_index(self, speed):
+
+
+
         num_waypoints = self.get_lookahead_value(speed)
+                                     
+                                                              
+                                                     
+                                                                                                                   
         return (self.current_waypoint_idx + num_waypoints) % len(
             self.maneuverable_waypoints
         )
 
+                                       
+             
+                                                               
+             
+                    
+                                                                             
+                    
+                                      
+                       
+
+                                                                                                             
     def next_waypoint_smooth(self, current_speed: float, vehicle_location: float):
+
+
+
         if self.current_section == 3:
             kdd = 0.25
             distance = kdd * current_speed
@@ -513,11 +671,16 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
     def new_RoarPyWaypoint(self, location):
         return roar_py_interface.RoarPyWaypoint(location, roll_pitch_yaw=np.ndarray([0, 0, 0]), lane_width=12.0)
 
+
     def average_point(self, current_speed):
+
+
+
         next_waypoint_index = self.get_lookahead_index(current_speed)
         lookahead_value = self.get_lookahead_value(current_speed)
         num_points = lookahead_value * 2
 
+                                 
         if self.current_section == 0:
             num_points = round(lookahead_value * 1.5)
         if self.current_section == 3:
@@ -527,13 +690,17 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
             num_points = lookahead_value + 5
             next_waypoint_index = self.current_waypoint_idx + 24
         if self.current_section == 5:
+                                                       
             num_points = lookahead_value
         if self.current_section == 6:
             num_points = lookahead_value
+                            
             next_waypoint_index = self.current_waypoint_idx + 28
         if self.current_section == 7:
+                                                                                                                        
             num_points = round(lookahead_value * 1.25)
         if self.current_section == 9:
+                                                                                
             num_points = 0
 
         if self.current_section in AVG_SECTION:
@@ -558,6 +725,11 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
             num_points = len(sample_points)
             new_location = location_sum / num_points
             shift_distance = np.linalg.norm(next_location - new_location)
+                                                                             
+                                                                             
+                                                                          
+                                                                            
+                                                                    
             max_shift_distance = SHIFT_SECTION.get(self.current_section, 2.0)
             if self.current_section == 1 and 1 not in SHIFT_SECTION:
                 max_shift_distance = 0.2
@@ -570,6 +742,11 @@ loc: ({vehicle_location[0]:.2f}, {vehicle_location[1]:.2f}) wp({wpl[0]:.1f}, {wp
                 roll_pitch_yaw=np.ndarray([0, 0, 0]),
                 lane_width=0.0,
             )
+                                                                           
+                                                                                                      
+                                                                                        
+                                                                                                  
+                                                           
 
         else:
             target_waypoint = self.maneuverable_waypoints[next_waypoint_index]

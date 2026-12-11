@@ -12,6 +12,7 @@ import atexit
 def dist_to_waypoint(location, waypoint: roar_py_interface.RoarPyWaypoint):
     return np.linalg.norm(location[:2] - waypoint.location[:2])
 
+
 def filter_waypoints(
     location: np.ndarray,
     current_idx: int,
@@ -40,14 +41,17 @@ def findClosestIndex(location, waypoints: List[roar_py_interface.RoarPyWaypoint]
             closestInd = i
     return closestInd % len(waypoints)
 
+
 class SectionStats:
     def __init__(
         self,
         maneuverable_waypoints: List[roar_py_interface.RoarPyWaypoint],
+                                                 
         location_sensor: roar_py_interface.RoarPyLocationInWorldSensor = None,
         velocity_sensor: roar_py_interface.RoarPyVelocimeterSensor = None,
     ) -> None:
         self.maneuverable_waypoints = maneuverable_waypoints
+                                
         self.location_sensor = location_sensor
         self.velocity_sensor = velocity_sensor
         self.section_indeces = []
@@ -60,23 +64,39 @@ class SectionStats:
         self.section_start_distance = 0
         self.current_distance = 0
         self.initialize()
-
+        
     def initialize(self) -> None:
+                                                        
+                                         
+                                                                  
+                                                                                          
+                    
+           
 
         sectionLocations = [
-            [-278, 372],
-            [64, 890],
-            [511, 1037],
-            [762, 908],
-            [198, 307],
-            [-11, 60],
-            [-85, -339],
-            [-210, -1060],
-            [-318, -991],
-            [-352, -119],
+            [-278, 372],                           
+            [64, 890],                           
+            [511, 1037],                           
+            [762, 908],                           
+            [198, 307],                           
+            [-11, 60],                           
+            [-85, -339],                           
+            [-210, -1060],                            
+            [-318, -991],                           
+            [-352, -119],                           
         ]
+                                    
+                                          
+                                                                  
+               
         self.section_indeces = [2611, 322, 557, 739, 1158, 1317, 1516, 1881, 1944, 2359]
 
+                                                                             
+                                                                    
+                                                           
+                            
+
+                                                      
         vehicle_location = self.location_sensor.get_last_gym_observation()
 
         self.current_waypoint_idx = 0
@@ -85,17 +105,27 @@ class SectionStats:
         )
 
     def step(self) -> None:
+
+
+
         self.num_ticks += 1
 
+                                                      
         vehicle_location = self.location_sensor.get_last_gym_observation()
+                                                                            
+                                                                  
+                                                         
         if self.previous_location is not None:
             self.current_distance += np.linalg.norm(vehicle_location - self.previous_location)
         self.previous_location = vehicle_location
 
+                                                  
         self.current_waypoint_idx = filter_waypoints(
             vehicle_location, self.current_waypoint_idx, self.maneuverable_waypoints
         )
+                                                                              
 
+                                          
         for i, section_ind in enumerate(self.section_indeces):
             if (
                 abs(self.current_waypoint_idx - section_ind) <= 2

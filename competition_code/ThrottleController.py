@@ -7,11 +7,13 @@ from typing import List, Tuple
 from SpeedData import SpeedData
 import roar_py_interface
 
+
 def _env_float(name, default):
     try:
         return float(os.environ.get(name, default))
     except ValueError:
         return default
+
 
 def _env_sections(name):
     out = {}
@@ -24,6 +26,7 @@ def _env_sections(name):
                 pass
     return out
 
+
 MU_SCALE = _env_float("ROAR_MU_SCALE", 1.0)
 MU_SECTION = _env_sections("ROAR_MU_SECTION")
 BRAKE_K = _env_float("ROAR_BRAKE_K", 825.0)
@@ -33,6 +36,7 @@ SPEED_CHG = _env_float("ROAR_SPEED_CHG", 2.4)
 BRAKE_CAP = _env_float("ROAR_BRAKE_CAP", 8.0)
 BRAKE_DIV = _env_float("ROAR_BRAKE_DIV", 3.0)
 EARLY_THR = _env_float("ROAR_EARLY_THR", 2.5)
+
 
 def distance_p_to_p(
     p1: roar_py_interface.RoarPyWaypoint, p2: roar_py_interface.RoarPyWaypoint
@@ -53,6 +57,65 @@ def new_location_index(vehicle_location, current_idx, locations) -> int:
             min_dist = d
             min_ind = ind
     return min_ind
+
+
+PEDAL_EXPONENT = 1 / 0.38
+BRAKE_DECEL = 18.0
+EXIT_DISTANCE = 60.0
+DT = 0.05
+
+
+class BrakeZone:
+    def __init__(self, anchor, entry_kmh, pulses):
+        self.anchor = anchor
+        self.entry_speed = entry_kmh / 3.6
+        self.pulses = [(gap, kmh / 3.6) for gap, kmh in pulses]
+        self.reset()
+
+    def reset(self):
+        self.index = 0
+        self.braking = False
+        self.previous_gap = math.inf
+        self.previous_speed = 0.0
+        self.passed = False
+
+    def step(self, location, current_speed):
+        speed = current_speed / 3.6
+        gap = math.hypot(location[0] - self.anchor[0], location[1] - self.anchor[1])
+        step = max(speed * DT, 0.1)
+        drop = min(1.0, max(0.1, self.previous_speed - speed))
+        self.passed = self.passed or gap > self.previous_gap
+        self.previous_gap = gap
+        self.previous_speed = speed
+        if gap > self.pulses[0][0] + EXIT_DISTANCE or (self.passed and gap > EXIT_DISTANCE):
+            return None
+        if self.index == len(self.pulses):
+            return 0.0
+        start_gap, release_speed = self.pulses[self.index]
+        if self.braking:
+            demand = min(1.0, max(0.0, (speed - release_speed) / drop))
+            if demand < 1:
+                self.index += 1
+                self.braking = False
+        else:
+            if self.index == 0:
+                start_gap += speed * (speed - self.entry_speed) / BRAKE_DECEL
+            demand = min(1.0, max(0.0, (start_gap - gap + step) / step))
+            self.braking = demand > 0
+        return demand ** PEDAL_EXPONENT
+
+
+def build_brake_zones():
+    enabled = [part.strip() for part in os.environ.get("ROAR_BRAKE_ZONES", "2,3,4").split(",")]
+    zones = {
+        1: BrakeZone((338.79, 928.09), 246.0, ((130.2, 206.6), (58.0, 152.0))),
+        2: BrakeZone((705.93, 1068.71), 188.5, ((59.2, 184.4),)),
+        3: BrakeZone((757.90, 730.37), 186.0, ((73.0, 182.0),)),
+        4: BrakeZone((-8.51, 95.18), 255.2, ((134.0, 220.3), (70.0, 186.5))),
+        6: BrakeZone((-151.2, -1040.86), 256.4, ((138.0, 220.0),)),
+    }
+    return {section: zone for section, zone in zones.items() if str(section) in enabled}
+
 
 class ThrottleController:
     display_debug = False
@@ -75,8 +138,11 @@ class ThrottleController:
         self.prev_throttle = deque([0]*20, maxlen=20)
         self.prev_locations = deque(maxlen=20)
         self.current_location_idx = 0
+        self.brake_zones = build_brake_zones()
+        self.active_section = -1
         self.location_and_radius = self.load_location_and_radius_data(
             f"{os.path.dirname(__file__)}\\waypoints\\location_with_radius")
+
 
     def run(
         self, waypoints, current_location, current_speed, current_section, additional_waypoints
@@ -95,6 +161,7 @@ class ThrottleController:
         gear = max(1, int(current_speed / _env_float("ROAR_GEAR_DIV", 60.0)))
         if throttle < 0:
             gear = -1
+
 
         self.prev_locations.appendleft(current_location)
         self.previous_speed = current_speed
@@ -124,6 +191,15 @@ class ThrottleController:
 
         self.prev_throttle.appendleft(throttle)
         self.prev_brake.appendleft(brake)
+        if current_section != self.active_section:
+            self.active_section = current_section
+            if current_section in self.brake_zones:
+                self.brake_zones[current_section].reset()
+        zone = self.brake_zones.get(current_section)
+        planned_brake = zone.step(current_location, current_speed) if zone else None
+        if planned_brake is not None:
+            throttle, brake = float(planned_brake == 0), planned_brake
+
         return throttle, brake, gear, speed_data, debug_str
 
     def num_ticks_with_brake_on(self):
@@ -208,6 +284,7 @@ class ThrottleController:
         return throttle, brake, update, debug_str
 
     def speed_data_to_throttle_and_brake(self, speed_data: SpeedData):
+
 
         percent_of_max = speed_data.current_speed / speed_data.recommended_speed_now
         avg_speed_change_per_tick = SPEED_CHG
@@ -586,6 +663,7 @@ class ThrottleController:
 
         target_speed = math.sqrt(mu * 9.81 * radius) * 3.6
         return max(20, min(target_speed, self.max_speed))
+
 
     def load_location_and_radius_data(self, file_path):
         data = []
